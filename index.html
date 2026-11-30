@@ -1418,6 +1418,31 @@
     let deliveryAbort = null;
     let deliveryTimer = null;
     let deliveryState = { status: 'pickup', fee: 0, km: null };
+    // Vem de GET /api/delivery-config. Padrão seguro: desligado, até o backend dizer o contrário.
+    let freeShipping = { enabled: false, min: 200, loaded: false };
+
+    function qualifiesForFreeShipping(subtotal) {
+      return Boolean(freeShipping.enabled) && Number(subtotal) > Number(freeShipping.min);
+    }
+
+    function formatFreeShippingMin() {
+      return formatMoney(freeShipping.min);
+    }
+
+    async function loadFreeShippingConfig() {
+      try {
+        const response = await fetch(BACKEND_BASE_URL + '/api/delivery-config');
+        if (!response.ok) return;
+        const data = await response.json();
+        freeShipping.enabled = Boolean(data && data.freeShippingEnabled);
+        const min = Number(data && data.freeShippingMin);
+        if (Number.isFinite(min) && min >= 0) freeShipping.min = min;
+        freeShipping.loaded = true;
+        if (!document.getElementById('checkout-bg').hidden) renderCheckoutTotals();
+      } catch (err) {
+        /* fica desligado: o servidor é quem cobra de verdade */
+      }
+    }
     let viaCepFor = '';
     let viaCepData = null;
     let addressTouched = { endereco: false, bairro: false };
@@ -2436,7 +2461,10 @@
 
     function currentTaxaEntrega() {
       if (selectedEntrega() !== 'entrega') return 0;
-      if (deliveryState.status === 'estimated' && Number.isFinite(deliveryState.fee)) return deliveryState.fee;
+      if (deliveryState.status === 'estimated' && Number.isFinite(deliveryState.fee)) {
+        if (qualifiesForFreeShipping(cartSubtotal())) return 0;
+        return deliveryState.fee;
+      }
       return null;
     }
 
@@ -2469,11 +2497,19 @@
       quote.replaceChildren();
       if (deliveryState.status === 'estimated') {
         const strong = document.createElement('strong');
-        strong.textContent = 'Taxa estimada: ' + formatMoney(deliveryState.fee);
+        if (qualifiesForFreeShipping(cartSubtotal())) {
+          strong.textContent = 'Frete grátis';
+        } else {
+          strong.textContent = 'Taxa estimada: ' + formatMoney(deliveryState.fee);
+        }
         quote.appendChild(strong);
         quote.append(' · ' + formatKm(deliveryState.km));
         const note = document.createElement('small');
-        note.textContent = 'Estimativa pelo trajeto de moto. Trajeto © OpenStreetMap.';
+        if (qualifiesForFreeShipping(cartSubtotal())) {
+          note.textContent = 'Pedido acima de ' + formatFreeShippingMin() + ', dentro do raio de 20 km.';
+        } else {
+          note.textContent = 'Estimativa pelo trajeto de moto. Trajeto © OpenStreetMap.';
+        }
         quote.appendChild(note);
         return;
       }
@@ -2521,8 +2557,24 @@
       } else if (deliveryState.status === 'estimated') {
         const feeRow = document.createElement('div');
         feeRow.className = 'total-row';
-        feeRow.innerHTML = '<span>Entrega</span><strong>' + escapeHtml(formatMoney(fee)) + '</strong>';
+        const feeLabel = (fee === 0 && qualifiesForFreeShipping(sub)) ? 'Frete grátis' : escapeHtml(formatMoney(fee));
+        feeRow.innerHTML = '<span>Entrega</span><strong>' + feeLabel + '</strong>';
         box.appendChild(feeRow);
+        if (fee === 0 && qualifiesForFreeShipping(sub)) {
+          const note = document.createElement('p');
+          note.className = 'fee-note fee-free';
+          note.textContent = 'Frete grátis acima de ' + formatFreeShippingMin() + ', em Juazeiro e Petrolina (até 20 km).';
+          box.appendChild(note);
+        } else if (freeShipping.enabled) {
+          const falta = roundMoney(Number(freeShipping.min) - sub);
+          if (falta >= 0) {
+            const note = document.createElement('p');
+            note.className = 'fee-note';
+            const paraPassar = roundMoney(Number(freeShipping.min) - sub + 0.01);
+            note.textContent = 'Faltam ' + formatMoney(paraPassar) + ' no pedido para frete grátis (acima de ' + formatFreeShippingMin() + ').';
+            box.appendChild(note);
+          }
+        }
       }
       const total = document.createElement('div');
       total.className = 'total-row';
@@ -2741,7 +2793,12 @@
         message += '\n*Recebimento:* Entrega';
         message += '\n*Endereço:* ' + composedAddress(customer);
         if (deliveryState.status === 'estimated') {
-          message += '\n*Taxa de entrega estimada:* ' + formatMoney(deliveryState.fee) + ' (' + formatKm(deliveryState.km) + ')';
+          const fee = currentTaxaEntrega();
+          if (fee === 0 && qualifiesForFreeShipping(subtotal)) {
+            message += '\n*Taxa de entrega:* Frete grátis (pedido acima de ' + formatFreeShippingMin() + ')';
+          } else {
+            message += '\n*Taxa de entrega estimada:* ' + formatMoney(fee) + ' (' + formatKm(deliveryState.km) + ')';
+          }
           message += '\n*Total:* ' + formatMoney(displayedTotal());
         } else {
           message += '\n*Taxa de entrega:* ' + DELIVERY_CONFIG.fallbackLabel;
@@ -3059,6 +3116,7 @@
       checkPaymentStatus();
       renderCart();
       fetchProducts();
+      loadFreeShippingConfig();
     });
   </script>
 </body>

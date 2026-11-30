@@ -1158,6 +1158,27 @@
             </div>
             <p id="topo-estado" class="hint" style="margin-top:10px;"></p>
           </div>
+
+          <div class="settings-card" id="card-frete">
+            <h3 style="margin-bottom:6px;">Frete grátis</h3>
+            <p class="hint" style="margin-bottom:10px;">
+              Liga ou desliga a promo sem mexer em código e sem novo deploy.
+              Quando estiver ligada, pedidos <strong>acima de</strong> R$ 200
+              (só o valor dos produtos) têm frete grátis na entrega de moto,
+              em Juazeiro e Petrolina, até 20 km. A retirada na loja continua grátis
+              em qualquer valor. O padrão é desligada. Um pedido de exatamente R$ 200 ainda paga o frete.
+            </p>
+            <label class="form-label" style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+              <input type="checkbox" id="frete-gratis-ativado">
+              Ativar frete grátis
+            </label>
+            <label class="form-label" for="frete-gratis-minimo">Pedido acima de (R$)</label>
+            <input type="number" id="frete-gratis-minimo" class="form-input" min="0" step="0.01" value="200" style="max-width:200px;margin:8px 0 12px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn-salvar" id="btn-salvar-frete">Salvar frete grátis</button>
+            </div>
+            <p id="frete-estado" class="hint" style="margin-top:10px;"></p>
+          </div>
           <div class="settings-card" id="card-categorias">
             <h3 style="margin-bottom:6px;">Categorias da loja</h3>
             <p class="hint" style="margin-bottom:10px;">
@@ -1547,6 +1568,73 @@
 
     document.getElementById('btn-salvar-topo').addEventListener('click', () => salvarTopo(document.getElementById('topo-oferta').value));
     document.getElementById('btn-padrao-topo').addEventListener('click', () => salvarTopo(TOPO_OFERTA_PADRAO));
+
+    async function carregarFrete() {
+      const check = document.getElementById('frete-gratis-ativado');
+      const input = document.getElementById('frete-gratis-minimo');
+      const estado = document.getElementById('frete-estado');
+      if (!check || !input) return;
+      if (DEMO) {
+        check.checked = false;
+        input.value = '200';
+        estado.textContent = 'Demonstração: o interruptor não foi carregado.';
+        return;
+      }
+      try {
+        const snap = await getDoc(doc(db, 'config', 'frete'));
+        if (snap.exists()) {
+          const data = snap.data() || {};
+          check.checked = Boolean(data.enabled);
+          const min = Number(data.minSubtotal);
+          input.value = Number.isFinite(min) && min >= 0 ? String(min) : '200';
+          estado.textContent = check.checked
+            ? 'Promo ligada: frete grátis acima de R$ ' + input.value + '.'
+            : 'Promo desligada. O site cobra o frete normal.';
+        } else {
+          check.checked = false;
+          input.value = '200';
+          estado.textContent = 'Ainda não foi salvo. A promo permanece desligada.';
+        }
+      } catch (e) {
+        console.warn('Frete grátis: não foi possível carregar.', e);
+        check.checked = false;
+        input.value = '200';
+        estado.textContent = 'Não foi possível carregar a configuração do frete.';
+      }
+    }
+
+    async function salvarFrete() {
+      const check = document.getElementById('frete-gratis-ativado');
+      const input = document.getElementById('frete-gratis-minimo');
+      const estado = document.getElementById('frete-estado');
+      let min = Number(String(input.value || '').trim().replace(',', '.'));
+      if (!Number.isFinite(min) || min < 0) min = 200;
+      min = Math.round((min + Number.EPSILON) * 100) / 100;
+      input.value = String(min);
+      const enabled = Boolean(check.checked);
+      if (DEMO) {
+        estado.textContent = 'Demonstração: a configuração não foi gravada.';
+        return;
+      }
+      try {
+        await setDoc(doc(db, 'config', 'frete'), {
+          enabled,
+          minSubtotal: min,
+          updatedAt: serverTimestamp(),
+        });
+        estado.textContent = enabled
+          ? 'Salvo. Frete grátis ligado acima de R$ ' + min + '. Já vale no site e no checkout.'
+          : 'Salvo. Frete grátis desligado. O site voltou a cobrar o frete.';
+        showToast(enabled ? 'Frete grátis ativado.' : 'Frete grátis desativado.', 'success');
+      } catch (e) {
+        console.error(e);
+        estado.textContent = 'Não foi possível salvar (permissão do Firestore).';
+        showToast('Erro ao salvar o frete grátis.', 'error');
+      }
+    }
+
+    document.getElementById('btn-salvar-frete').addEventListener('click', () => salvarFrete());
+
 
     async function salvarCategorias() {
       const estado = document.getElementById('categorias-estado');
@@ -2055,6 +2143,7 @@
         await carregarProdutos();
         await carregarCategorias();
         await carregarTopo();
+        await carregarFrete();
         await carregarPedidos();
         renderPainel();
         renderizarTabela();
@@ -2399,6 +2488,7 @@
       renderizarTabela();
       renderCategorias();
       carregarTopo();
+      carregarFrete();
     }
 
     function pedidoDemo(id, dias, status, nome, telefone, entrega, taxa, km, items) {
